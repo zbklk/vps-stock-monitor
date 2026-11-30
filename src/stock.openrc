@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="VPS Stock Monitor (StockPing)"
+supervisor="supervise-daemon"
+command="/usr/bin/python3"
+command_args="-B -u /opt/vps-stock-monitor/current/stockd.py"
+command_user="vpsstock:vpsstock"
+respawn_delay=5
+respawn_max=0
+export VSM_LOG_TO_FILE=1
+
+depend() {
+    after net
+}

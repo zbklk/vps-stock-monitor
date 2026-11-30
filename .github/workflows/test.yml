@@ -1,0 +1,65 @@
+name: Check installer
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  systemd:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release and event handling
+        run: |
+          python3 build.py --check
+          sh -n install.sh
+          python3 -m unittest discover -s tests -v
+      - name: Test the systemd service lifecycle
+        run: |
+          sudo sh ./install.sh
+          sudo stock --version
+          systemctl is-active --quiet vps-stock-monitor
+          test "$(systemctl is-enabled vps-stock-monitor)" = enabled
+          for n in $(seq 1 15); do sudo test -s /var/lib/vps-stock-monitor/stock.sqlite3 && break; sleep 1; done
+          sudo test -s /var/lib/vps-stock-monitor/stock.sqlite3
+          sudo stock status
+          sudo systemctl stop vps-stock-monitor
+          sudo sh ./install.sh
+          test "$(systemctl is-active vps-stock-monitor || true)" = inactive
+          printf '16\nUNINSTALL\nPURGE\n' | sudo stock
+          test ! -e /usr/local/bin/stock
+  distro:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12-slim', 'debian:13-slim', 'ubuntu:22.04', 'alpine:3.22']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check distro Python and shell
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD:/source:ro" -w /source "$IMAGE" sh -ec '
+            if command -v apk >/dev/null; then
+              apk add --no-cache python3 ca-certificates openrc
+            else
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3
+            fi
+            sh -n install.sh
+            python3 -B build.py --check
+            python3 -B -m unittest discover -s tests -v
+            if command -v rc-service >/dev/null; then
+              mkdir -p /run/openrc
+              touch /run/openrc/softlevel
+              sh ./install.sh
+              rc-service vps-stock-monitor status
+              test -e /etc/runlevels/default/vps-stock-monitor
+              for n in $(seq 1 15); do test -s /var/lib/vps-stock-monitor/stock.sqlite3 && break; sleep 1; done
+              test -s /var/lib/vps-stock-monitor/stock.sqlite3
+              stock status
+              rc-service vps-stock-monitor stop
+              sh ./install.sh
+              printf "16\nUNINSTALL\nPURGE\n" | stock
+              test ! -e /usr/local/bin/stock
+            fi
+          '
